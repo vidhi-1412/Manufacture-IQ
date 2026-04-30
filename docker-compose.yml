@@ -1,0 +1,35 @@
+version: "3.9"
+
+services:
+
+  # ── 1. Flask REST API ──────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: mfg-backend
+    ports:
+      - "5000:5000"
+    restart: always
+    environment:
+      - FLASK_ENV=production
+
+  # ── 2. React + Vite Frontend ──────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: mfg-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    restart: always
+
+  # ── 3. Streamlit GenAI + Agentic AI ──────────────────
+  streamlit:
+    build: ./streamlit
+    container_name: mfg-streamlit
+    ports:
+      - "8501:8501"
+    restart: always
+    environment:
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - STABILITY_API_KEY=${STABILITY_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
