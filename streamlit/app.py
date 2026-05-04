@@ -139,10 +139,48 @@ def generate_image(user_prompt, api_key):
 
 
 def run_agents(query, industry, location, openrouter_key):
-    import os
-    os.environ["OPENROUTER_API_KEY"] = openrouter_key
-    from main import run
-    return run(query=query, industry=industry, location=location)
+    import os, sys, importlib
+
+    # Set key BEFORE any import
+    os.environ["OPENROUTER_API_KEY"] = openrouter_key.strip()
+
+    # Ensure streamlit/ folder is on path so config.py is found
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+
+    # Validate key first — fast fail before running full agents
+    import requests as _r
+    try:
+        resp = _r.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {openrouter_key.strip()}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:8501",
+                "X-Title": "ManufactureIQ",
+            },
+            json={"model": "openai/gpt-3.5-turbo",
+                  "messages": [{"role": "user", "content": "hi"}],
+                  "max_tokens": 5},
+            timeout=15,
+        )
+        if resp.status_code == 401:
+            raise ValueError("Invalid OpenRouter API key. Get one free at https://openrouter.ai")
+        if resp.status_code == 402:
+            raise ValueError("No credits on OpenRouter. Add at https://openrouter.ai/credits")
+        if not resp.ok:
+            raise ValueError(f"OpenRouter error {resp.status_code}: {resp.text[:200]}")
+    except _r.exceptions.Timeout:
+        raise ValueError("OpenRouter timed out. Check internet connection.")
+
+    # Reload so new env key is used (Streamlit caches modules between reruns)
+    for mod in ["config", "main"]:
+        if mod in sys.modules:
+            importlib.reload(sys.modules[mod])
+
+    import main as _main
+    return _main.run(query=query, industry=industry, location=location)
 
 
 # ══════════════════════════════════════════════════════════

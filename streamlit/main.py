@@ -1,40 +1,67 @@
-from agents.researcher import create_researcher
-from agents.writer import create_writer
-from crewai import Crew
-from tasks.research_task import get_research_task
-from tasks.write_task import get_write_task
-from memory.vector_store import store_result, search_similar
+import os, json, re
+
+try:
+    from memory.vector_store import store_result
+    MEMORY_AVAILABLE = True
+except Exception:
+    MEMORY_AVAILABLE = False
 
 
 def run(query="Find top 3 aluminum suppliers in India", industry="Aluminum", location="India"):
-    researcher = create_researcher()
-    writer = create_writer()
+    from config import get_llm
+    from langchain_core.messages import SystemMessage, HumanMessage
 
-    research_task = get_research_task(researcher, industry=industry, location=location)
-    write_task = get_write_task(writer)
+    llm = get_llm()
 
-    write_task.context = [research_task]
+    # ── Researcher Agent ──────────────────────────────────
+    r1 = llm.invoke([
+        SystemMessage(content=(
+            "You are a Supplier Research Specialist. "
+            "Respond ONLY with valid JSON — no markdown, no extra text."
+        )),
+        HumanMessage(content=(
+            f"Query: {query}\n"
+            f"Find 3 {industry} suppliers in {location}.\n"
+            "Return JSON:\n"
+            '{"suppliers":[{"name":"","location":"","price_range":"","lead_time":"","certifications":"","contact":""}]}'
+        )),
+    ])
+    raw = re.sub(r"```(?:json)?|```", "", r1.content).strip()
+    try:
+        json.loads(raw)
+        supplier_data = raw
+    except json.JSONDecodeError:
+        supplier_data = r1.content
 
-    crew = Crew(
-        agents=[researcher, writer],
-        tasks=[research_task, write_task],
-        verbose=True
-    )
+    # ── Writer Agent ──────────────────────────────────────
+    r2 = llm.invoke([
+        SystemMessage(content=(
+            "You are a Manufacturing Procurement Report Writer. "
+            "Use markdown. Be professional and concise."
+        )),
+        HumanMessage(content=(
+            f"Query: {query}\n\n"
+            f"Researcher Agent output:\n{supplier_data}\n\n"
+            "Write a procurement report with:\n"
+            "## 🏭 Supplier Analysis Report\n"
+            "### 📋 Supplier Overview (table)\n"
+            "### 💰 Pricing Comparison\n"
+            "### ⏱ Lead Time Analysis\n"
+            "### ✅ Recommendation\n"
+        )),
+    ])
 
-    result = crew.kickoff()
-    final_output = result.tasks_output[1].raw
+    report = r2.content
 
-    # Save to ChromaDB
-    store_result(
-        query=query,
-        result=final_output,
-        metadata={"industry": industry, "location": location}
-    )
+    if MEMORY_AVAILABLE:
+        try:
+            store_result(query=query, result=report,
+                         metadata={"industry": industry, "location": location})
+        except Exception:
+            pass
 
-    return final_output
+    return report
 
 
 if __name__ == "__main__":
-    output = run()
-    print("\nFINAL OUTPUT:\n")
-    print(output)
+    print(run())
